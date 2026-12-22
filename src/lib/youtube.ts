@@ -34,6 +34,9 @@ function decodeHtmlEntities(raw: string): string {
         .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)));
 }
 
+const YOUTUBE_FETCH_TIMEOUT_MS = 8_000;
+const VALID_VIDEO_ID = /^[a-zA-Z0-9_-]{11}$/;
+
 /**
  * Searches YouTube using official Data API v3 when a key is available.
  */
@@ -47,7 +50,10 @@ async function searchViaOfficialApi(
     const encodedQuery = encodeURIComponent(query);
     const res = await fetch(
         `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=${maxResults}&q=${encodedQuery}&type=video&key=${apiKey}&videoDuration=medium&relevanceLanguage=en`,
-        { next: { revalidate: 86400 } }
+        {
+            next: { revalidate: 86400 },
+            signal: AbortSignal.timeout(YOUTUBE_FETCH_TIMEOUT_MS),
+        }
     );
 
     if (!res.ok) {
@@ -100,6 +106,7 @@ async function searchViaPublicWeb(
             "Accept-Language": "en-US,en;q=0.9",
         },
         next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(YOUTUBE_FETCH_TIMEOUT_MS),
     });
 
     if (!res.ok) {
@@ -141,7 +148,7 @@ async function searchViaPublicWeb(
                 const items = section.itemSectionRenderer?.contents || [];
                 for (const item of items) {
                     const vr = item.videoRenderer;
-                    if (vr?.videoId) {
+                    if (vr?.videoId && VALID_VIDEO_ID.test(vr.videoId)) {
                         const videoId = vr.videoId;
                         const title = vr.title?.runs?.[0]?.text || topicTitle;
                         const channelTitle = vr.ownerText?.runs?.[0]?.text || "Top Educator";

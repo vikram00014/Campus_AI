@@ -5,6 +5,7 @@ import { getTrustedContext } from "@/lib/tavily";
 import { searchYouTubeVideos, type YouTubeVideo } from "@/lib/youtube";
 import { generateJson, generateText, isLlmConfigured } from "@/lib/llm";
 import { getErrorMessage } from "@/lib/utils";
+import { sanitizePracticeQuestions } from "@/lib/validation";
 
 interface CourseRecord {
     id: string;
@@ -197,24 +198,6 @@ function getPracticeFallback(topicTitle: string): PracticeQuestion[] {
     ];
 }
 
-function sanitizePracticeQuestions(questions: unknown): PracticeQuestion[] {
-    if (!Array.isArray(questions)) return [];
-    return questions.filter((item): item is PracticeQuestion => {
-        if (!item || typeof item !== "object") return false;
-        const candidate = item as Partial<PracticeQuestion>;
-        return (
-            typeof candidate.question === "string" &&
-            typeof candidate.answer === "string" &&
-            typeof candidate.explanation === "string" &&
-            Array.isArray(candidate.options) &&
-            candidate.options.length >= 2 &&
-            candidate.options.every((option) => typeof option === "string") &&
-            // A question whose answer isn't among the options can never be scored correctly.
-            candidate.options.includes(candidate.answer)
-        );
-    });
-}
-
 async function getOwnedCourseTopic(
     courseId: string,
     topicId: string
@@ -324,7 +307,8 @@ function buildTopicProgressMap(progressList: ProgressRecord[]): Map<string, Topi
 
 async function recalculateCourseProgress(
     courseId: string,
-    userId: string
+    userId: string,
+    existingCourseCompletion?: number
 ): Promise<UpdateCourseProgressResult> {
     const supabase = await createClient();
 
@@ -354,7 +338,7 @@ async function recalculateCourseProgress(
         estimated_time: module.estimated_time,
         status: module.status,
         topics: (module.topics || [])
-            .sort(
+            .toSorted(
                 (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
             )
             .map((topic) => ({
@@ -366,8 +350,10 @@ async function recalculateCourseProgress(
             })),
     }));
 
+    const statusUpdates: Array<{ id: string; status: CourseModule["status"] }> = [];
     let allowUnlocked = true;
     for (const courseModule of hydratedModules) {
+        const previousStatus = courseModule.status;
         const allTopicsCompleted =
             courseModule.topics.length > 0 && courseModule.topics.every((topic) => topic.isCompleted);
 
@@ -379,13 +365,19 @@ async function recalculateCourseProgress(
         } else {
             courseModule.status = "locked";
         }
+
+        if (courseModule.status !== previousStatus) {
+            statusUpdates.push({ id: courseModule.id, status: courseModule.status });
+        }
     }
 
-    await Promise.all(
-        hydratedModules.map((module) =>
-            supabase.from("modules").update({ status: module.status }).eq("id", module.id)
-        )
-    );
+    if (statusUpdates.length > 0) {
+        await Promise.all(
+            statusUpdates.map((entry) =>
+                supabase.from("modules").update({ status: entry.status }).eq("id", entry.id)
+            )
+        );
+    }
 
     const totalTopics = hydratedModules.reduce((acc, module) => acc + module.topics.length, 0);
     const completedTopics = hydratedModules.reduce(
@@ -396,11 +388,13 @@ async function recalculateCourseProgress(
         ? Math.round((completedTopics / totalTopics) * 100)
         : 0;
 
-    await supabase
-        .from("courses")
-        .update({ completion_percentage: completionPercentage })
-        .eq("id", courseId)
-        .eq("user_id", userId);
+    if (existingCourseCompletion === undefined || completionPercentage !== existingCourseCompletion) {
+        await supabase
+            .from("courses")
+            .update({ completion_percentage: completionPercentage })
+            .eq("id", courseId)
+            .eq("user_id", userId);
+    }
 
     return {
         completionPercentage,
@@ -428,7 +422,11 @@ export async function fetchCourseData(courseId: string): Promise<CoursePlayerDat
         return null;
     }
 
-    const recalculated = await recalculateCourseProgress(courseId, user.id);
+    const recalculated = await recalculateCourseProgress(
+        courseId,
+        user.id,
+        course.completion_percentage
+    );
 
     return {
         id: course.id,
@@ -697,17 +695,29 @@ export async function fetchTopicVideosOnDemand(
             return { success: false, error: "Topic not found." };
         }
 
-        // Return cached videos if they already exist
-        if (Array.isArray(topicRow.video_playlist_json) && topicRow.video_playlist_json.length > 0) {
-            return { success: true, videos: topicRow.video_playlist_json as YouTubeVideo[] };
+        // Return cached videos only when at least one real playable video is stored
+        if (Array.isArray(topicRow.video_playlist_json)) {
+            const cachedVideos = topicRow.video_playlist_json as YouTubeVideo[];
+            const hasPlayableVideo = cachedVideos.some(
+                (video) => typeof video?.videoId === "string" && video.videoId.trim().length > 0
+            );
+            if (hasPlayableVideo) {
+                return { success: true, videos: cachedVideos };
+            }
         }
 
         const videos = await searchYouTubeVideos(topicRow.title, ownedCourse.course_name, 3);
+        const hasPlayableVideo = videos.some(
+            (video) => typeof video?.videoId === "string" && video.videoId.trim().length > 0
+        );
 
-        await supabase
-            .from("topics")
-            .update({ video_playlist_json: videos })
-            .eq("id", topicId);
+        // Only cache real playable videos so offline fallback stubs can retry later.
+        if (hasPlayableVideo) {
+            await supabase
+                .from("topics")
+                .update({ video_playlist_json: videos })
+                .eq("id", topicId);
+        }
 
         return { success: true, videos };
     } catch (error: unknown) {

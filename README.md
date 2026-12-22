@@ -51,7 +51,8 @@ CAMPUS AI is an autonomous course generator built for college students. Instead 
 | **AI / LLM Pipeline** | Google Gemini (3.7 / 3.6 Flash) with automated Groq (`qwen/qwen3.6-27b`) fallback |
 | **Search & Retrieval** | Tavily AI Search for academic syllabus enrichment |
 | **Video Engine** | YouTube Data API v3 |
-| **Document Processing**| `@react-pdf/renderer` for certificate generation & `pdf-parse` for syllabus extraction |
+| **Document Processing**| `@react-pdf/renderer` for certificate generation & `unpdf` for syllabus extraction |
+| **Testing** | Vitest (`npm test`) |
 
 ---
 

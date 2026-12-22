@@ -62,7 +62,7 @@ export function FeaturesGrid() {
               <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
                 <feature.icon className="h-5 w-5" />
               </span>
-              <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider bg-muted px-2 py-0.5 rounded-md">
+              <span className="rounded-md border border-border/80 bg-muted px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-foreground/75">
                 {feature.tag}
               </span>
             </div>

@@ -1,25 +1,21 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
 import {
-  BarChart3,
   BookOpen,
   Building2,
   CheckCircle2,
   ExternalLink,
-  GraduationCap,
   Link2,
   Mail,
   Save,
-  Sparkles,
-  Target,
   Trophy,
-  UserCircle2,
 } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { updateProfile } from "@/app/actions/profile";
 import { Button } from "@/components/ui/button";
+import { sanitizeHttpUrl } from "@/lib/validation";
 
 interface ProfileCourse {
   id: string;
@@ -27,6 +23,11 @@ interface ProfileCourse {
   completion_percentage: number;
   created_at: string;
 }
+
+export const metadata: Metadata = {
+  title: "Profile",
+  description: "Manage your student profile, academic goals, and recent learning activity.",
+};
 
 export default async function ProfilePage({
   searchParams,
@@ -37,7 +38,7 @@ export default async function ProfilePage({
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) redirect("/auth");
+  if (!user) redirect("/auth?next=/profile");
 
   const { data: courseRows } = await supabase
     .from("courses")
@@ -49,7 +50,9 @@ export default async function ProfilePage({
   const completedCourses = courses.filter((course) => course.completion_percentage === 100).length;
   const inProgressCourses = courses.filter((course) => course.completion_percentage < 100).length;
   const avgProgress = courses.length
-    ? Math.round(courses.reduce((total, course) => total + course.completion_percentage, 0) / courses.length)
+    ? Math.round(
+        courses.reduce((total, course) => total + course.completion_percentage, 0) / courses.length
+      )
     : 0;
 
   const resolvedSearch = await searchParams;
@@ -60,8 +63,18 @@ export default async function ProfilePage({
   const college = String(user.user_metadata?.college || "");
   const learningGoal = String(user.user_metadata?.learning_goal || "");
   const bio = String(user.user_metadata?.bio || "");
-  const linkedinUrl = String(user.user_metadata?.linkedin_url || "");
+  const rawLinkedinUrl = String(user.user_metadata?.linkedin_url || "");
+  const safeLinkedinUrl = sanitizeHttpUrl(rawLinkedinUrl);
   const focusArea = String(user.user_metadata?.focus_area || "");
+
+  const errorMessage =
+    hasError === "full_name_required"
+      ? "Full name is required."
+      : hasError === "invalid_linkedin_url"
+        ? "Enter a valid http:// or https:// LinkedIn URL."
+        : hasError
+          ? "Could not save profile changes. Please try again."
+          : null;
 
   const initials =
     fullName
@@ -73,23 +86,24 @@ export default async function ProfilePage({
       .toUpperCase() || "ST";
 
   return (
-    <main className="bg-background py-8 sm:py-10">
+    <div className="flex-1 py-8 sm:py-10">
       <div className="app-shell space-y-8">
-        <header className="surface-card p-6 sm:p-8">
-          <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-            <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-primary text-2xl font-bold text-primary-foreground">
+        <header className="surface-card overflow-hidden">
+          <div className="flex flex-col gap-5 p-6 sm:flex-row sm:items-center sm:p-7">
+            <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-primary font-serif text-2xl font-medium text-primary-foreground">
               {initials}
             </div>
             <div className="min-w-0 flex-1">
-              <p className="section-label">Student Profile</p>
-              <h1 className="mt-2 truncate text-3xl font-bold sm:text-4xl">{fullName || "Student"}</h1>
-              <div className="mt-3 flex flex-wrap gap-3 text-sm text-muted-foreground">
-                <span className="flex items-center gap-2">
+              <h1 className="truncate text-3xl font-medium text-foreground sm:text-4xl">
+                {fullName || "Student"}
+              </h1>
+              <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5">
                   <Mail className="h-4 w-4 text-primary" />
                   {user.email}
                 </span>
                 {college && (
-                  <span className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5">
                     <Building2 className="h-4 w-4 text-primary" />
                     {college}
                   </span>
@@ -97,121 +111,138 @@ export default async function ProfilePage({
               </div>
             </div>
           </div>
+
+          <dl className="grid grid-cols-2 divide-y divide-border border-t border-border bg-muted/25 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+            <StatCell label="Total courses" value={courses.length} />
+            <StatCell label="In progress" value={inProgressCourses} />
+            <StatCell label="Completed" value={completedCourses} />
+            <StatCell label="Average progress" value={`${avgProgress}%`} />
+          </dl>
         </header>
 
         {isUpdated && (
-          <div className="rounded-xl border border-success/30 bg-success/10 px-4 py-3 text-sm font-semibold text-success">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4" />
-              Profile updated successfully.
-            </div>
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-lg border border-success/30 bg-success/10 px-4 py-3 text-sm font-medium text-success"
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            Profile saved.
           </div>
         )}
-        {hasError && (
-          <div className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
-            Could not update profile. Please try again.
+        {errorMessage && (
+          <div
+            role="alert"
+            className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm font-medium text-destructive"
+          >
+            {errorMessage}
           </div>
         )}
 
-        <section className="grid gap-4 md:grid-cols-4">
-          <StatCard icon={BarChart3} label="Total courses" value={courses.length} />
-          <StatCard icon={BookOpen} label="In progress" value={inProgressCourses} />
-          <StatCard icon={Trophy} label="Completed" value={completedCourses} />
-          <StatCard icon={Target} label="Average progress" value={`${avgProgress}%`} />
-        </section>
-
-        <section className="grid gap-6 lg:grid-cols-[0.85fr_1.15fr]">
+        <section className="grid gap-6 lg:grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)]">
           <aside className="space-y-6">
-            <div className="surface-card p-6">
-              <div className="mb-5 flex items-center gap-3">
-                <GraduationCap className="h-5 w-5 text-primary" />
-                <h2 className="text-lg font-bold">Identity</h2>
+            <div className="surface-card overflow-hidden">
+              <div className="border-b border-border px-5 py-4">
+                <h2 className="text-lg font-medium text-foreground">Academic details</h2>
               </div>
-              <div className="space-y-3">
-                <InfoRow icon={Building2} label="College" value={college || "Not set"} />
-                <InfoRow icon={Target} label="Focus area" value={focusArea || "Not set"} />
-                <InfoRow icon={Sparkles} label="Learning goal" value={learningGoal || "Not set"} />
-                <InfoRow icon={UserCircle2} label="Bio" value={bio || "No bio yet."} />
-              </div>
-              {linkedinUrl && (
-                <Button asChild variant="outline" className="mt-5 w-full">
-                  <a href={linkedinUrl} target="_blank" rel="noopener noreferrer">
-                    <Link2 className="h-4 w-4" />
-                    LinkedIn
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                </Button>
+              <dl className="divide-y divide-border text-sm">
+                <DetailRow label="College" value={college || "Not set"} />
+                <DetailRow label="Focus area" value={focusArea || "Not set"} />
+                <DetailRow label="Learning goal" value={learningGoal || "Not set"} />
+                <DetailRow label="Bio" value={bio || "No bio yet."} />
+              </dl>
+              {safeLinkedinUrl && (
+                <div className="border-t border-border p-4">
+                  <Button asChild variant="outline" size="sm" className="w-full">
+                    <a href={safeLinkedinUrl} target="_blank" rel="noopener noreferrer">
+                      <Link2 className="h-3.5 w-3.5" />
+                      LinkedIn profile
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  </Button>
+                </div>
               )}
-            </div>
-
-            <div className="surface-card p-6">
-              <h2 className="text-lg font-bold">Quick links</h2>
-              <div className="mt-4 grid gap-2">
-                <Button asChild variant="outline" className="justify-start">
-                  <Link href="/dashboard">
-                    <BarChart3 className="h-4 w-4" />
-                    Dashboard
-                  </Link>
-                </Button>
-                <Button asChild variant="outline" className="justify-start">
-                  <Link href="/courses/create">
-                    <Sparkles className="h-4 w-4" />
-                    Generate course
-                  </Link>
-                </Button>
-              </div>
             </div>
           </aside>
 
           <div className="surface-card overflow-hidden">
-            <div className="border-b border-border p-6">
-              <h2 className="text-xl font-bold">Edit profile</h2>
-              <p className="mt-1 text-sm text-muted-foreground">Keep your academic identity and learning goals current.</p>
+            <div className="border-b border-border px-6 py-4">
+              <h2 className="text-xl font-medium text-foreground">Edit profile</h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Your name appears on generated completion certificates.
+              </p>
             </div>
-            <form action={updateProfile} className="grid gap-5 p-6 md:grid-cols-2">
-              <Field label="Full name">
-                <input name="fullName" defaultValue={fullName} required autoComplete="name" className="input-field" />
+            <form action={updateProfile} className="grid gap-4 p-6 md:grid-cols-2">
+              <Field label="Full name" htmlFor="profile-full-name">
+                <input
+                  id="profile-full-name"
+                  name="fullName"
+                  defaultValue={fullName}
+                  required
+                  autoComplete="name"
+                  className="input-field"
+                />
               </Field>
-              <Field label="Email">
-                <input value={user.email || ""} disabled autoComplete="email" className="input-field opacity-70" />
+              <Field label="Email" htmlFor="profile-email">
+                <input
+                  id="profile-email"
+                  value={user.email || ""}
+                  disabled
+                  autoComplete="email"
+                  className="input-field opacity-65"
+                />
               </Field>
-              <Field label="College / University">
-                <input name="college" defaultValue={college} placeholder="PCCOE, IIT Bombay" className="input-field" />
+              <Field label="College or university" htmlFor="profile-college">
+                <input
+                  id="profile-college"
+                  name="college"
+                  defaultValue={college}
+                  placeholder="IIT Bombay, PCCOE"
+                  className="input-field"
+                />
               </Field>
-              <Field label="Primary focus area">
-                <input name="focusArea" defaultValue={focusArea} placeholder="Deep Learning, DSA, Cloud" className="input-field" />
+              <Field label="Primary focus area" htmlFor="profile-focus">
+                <input
+                  id="profile-focus"
+                  name="focusArea"
+                  defaultValue={focusArea}
+                  placeholder="Systems, Deep Learning, Cloud"
+                  className="input-field"
+                />
               </Field>
-              <Field label="Current learning goal" className="md:col-span-2">
+              <Field label="Current learning goal" htmlFor="profile-goal" className="md:col-span-2">
                 <textarea
+                  id="profile-goal"
                   name="learningGoal"
                   defaultValue={learningGoal}
-                  rows={3}
-                  placeholder="Crack the end-sem exam with distinction"
+                  rows={2}
+                  placeholder="Finish Operating Systems before end-sem exams"
                   className="input-field resize-none"
                 />
               </Field>
-              <Field label="Short bio" className="md:col-span-2">
+              <Field label="Short bio" htmlFor="profile-bio" className="md:col-span-2">
                 <textarea
+                  id="profile-bio"
                   name="bio"
                   defaultValue={bio}
-                  rows={3}
-                  placeholder="Your interests, strengths, and learning style"
+                  rows={2}
+                  placeholder="Interests, strengths, and study style"
                   className="input-field resize-none"
                 />
               </Field>
-              <Field label="LinkedIn URL" className="md:col-span-2">
+              <Field label="LinkedIn URL" htmlFor="profile-linkedin" className="md:col-span-2">
                 <input
+                  id="profile-linkedin"
                   name="linkedinUrl"
-                  defaultValue={linkedinUrl}
+                  defaultValue={rawLinkedinUrl}
                   type="url"
                   placeholder="https://linkedin.com/in/your-profile"
                   className="input-field"
                 />
               </Field>
-              <div className="md:col-span-2">
+              <div className="pt-1 md:col-span-2">
                 <Button type="submit">
                   <Save className="h-4 w-4" />
-                  Save profile
+                  Save changes
                 </Button>
               </div>
             </form>
@@ -219,38 +250,40 @@ export default async function ProfilePage({
         </section>
 
         <section className="surface-card overflow-hidden">
-          <div className="border-b border-border p-6">
-            <h2 className="text-xl font-bold">Recent activity</h2>
-            <p className="mt-1 text-sm text-muted-foreground">Latest course progress snapshots.</p>
+          <div className="border-b border-border px-6 py-4">
+            <h2 className="text-xl font-medium text-foreground">Recent courses</h2>
           </div>
-          <div className="p-6">
-            {courses.length === 0 ? (
-              <div className="py-8 text-center">
-                <Sparkles className="mx-auto h-9 w-9 text-primary" />
-                <h3 className="mt-4 text-base font-bold">No courses yet</h3>
-                <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-muted-foreground">
-                  Generate a course and your study activity will appear here.
-                </p>
-                <Button asChild className="mt-5">
-                  <Link href="/courses/create">Generate first course</Link>
-                </Button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {courses.slice(0, 5).map((course) => {
-                  const complete = course.completion_percentage === 100;
-                  return (
+          {courses.length === 0 ? (
+            <div className="px-6 py-10 text-center">
+              <p className="text-sm text-muted-foreground">
+                No courses generated yet. Start with a syllabus PDF to see activity here.
+              </p>
+              <Button asChild size="sm" className="mt-4">
+                <Link href="/courses/create">Create your first course</Link>
+              </Button>
+            </div>
+          ) : (
+            <ul className="divide-y divide-border">
+              {courses.slice(0, 5).map((course) => {
+                const complete = course.completion_percentage === 100;
+                return (
+                  <li key={course.id}>
                     <Link
-                      key={course.id}
                       href={`/courses/${course.id}`}
-                      className="flex items-center gap-4 rounded-xl border border-border/80 bg-card p-4 transition-all hover:bg-muted hover:border-primary/40"
+                      className="flex items-center gap-4 px-6 py-4 transition-colors hover:bg-muted/50"
                     >
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-muted text-primary">
-                        {complete ? <Trophy className="h-5 w-5 text-success" /> : <BookOpen className="h-5 w-5" />}
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-primary">
+                        {complete ? (
+                          <Trophy className="h-4 w-4 text-success" />
+                        ) : (
+                          <BookOpen className="h-4 w-4" />
+                        )}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-bold">{course.course_name}</p>
-                        <div className="mt-2 flex items-center gap-3">
+                        <p className="truncate text-sm font-medium text-foreground">
+                          {course.course_name}
+                        </p>
+                        <div className="mt-1.5 flex items-center gap-3">
                           <div
                             className="progress-track flex-1"
                             role="progressbar"
@@ -263,51 +296,58 @@ export default async function ProfilePage({
                               style={{ width: `${course.completion_percentage}%` }}
                             />
                           </div>
-                          <span className="text-xs font-bold tabular">{course.completion_percentage}%</span>
+                          <span className="text-xs font-semibold tabular text-muted-foreground">
+                            {course.completion_percentage}%
+                          </span>
                         </div>
                       </div>
                     </Link>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </section>
       </div>
-    </main>
-  );
-}
-
-function StatCard({ icon: Icon, label, value }: { icon: LucideIcon; label: string; value: string | number }) {
-  return (
-    <div className="surface-card p-5 text-center">
-      <Icon className="mx-auto h-5 w-5 text-primary" />
-      <p className="mt-3 text-3xl font-bold tabular">{value}</p>
-      <p className="mt-1 text-xs font-semibold text-muted-foreground">{label}</p>
     </div>
   );
 }
 
-function InfoRow({ icon: Icon, label, value }: { icon: LucideIcon; label: string; value: string }) {
+function StatCell({ label, value }: { label: string; value: string | number }) {
   return (
-    <div className="rounded-xl border border-border bg-muted p-4">
-      <div className="flex items-start gap-3">
-        <Icon className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-        <div className="min-w-0">
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{label}</p>
-          <p className="mt-1 break-words text-sm font-semibold">{value}</p>
-        </div>
-      </div>
+    <div className="px-5 py-3.5">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-1 text-xl font-semibold tabular text-foreground">{value}</dd>
     </div>
   );
 }
 
-function Field({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+function DetailRow({ label, value }: { label: string; value: string }) {
   return (
-    <label className={`block space-y-2 ${className || ""}`}>
-      <span className="text-sm font-semibold">{label}</span>
+    <div className="px-5 py-3.5">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-1 break-words font-medium text-foreground">{value}</dd>
+    </div>
+  );
+}
+
+function Field({
+  label,
+  htmlFor,
+  children,
+  className,
+}: {
+  label: string;
+  htmlFor: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={`space-y-1.5 ${className || ""}`}>
+      <label htmlFor={htmlFor} className="block text-sm font-medium text-foreground">
+        {label}
+      </label>
       {children}
-    </label>
+    </div>
   );
 }
-

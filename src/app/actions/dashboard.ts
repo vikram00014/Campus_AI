@@ -2,6 +2,7 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
+import { isValidUuid } from "@/lib/validation";
 
 interface CourseRecord {
     id: string;
@@ -51,6 +52,7 @@ function dayKeyOffset(days: number): string {
 
 export interface TopicPlanItem {
     courseId: string;
+    topicId: string;
     courseName: string;
     moduleTitle: string;
     topicTitle: string;
@@ -159,14 +161,13 @@ export async function fetchDashboardData(mode: StudyPlanMode = "default") {
     const incompleteTopicItems: TopicPlanItem[] = [];
     const topicEstimatedMinutes = new Map<string, number>();
     moduleRows
-        .sort((a, b) => a.order_index - b.order_index)
+        .toSorted((a, b) => a.order_index - b.order_index)
         .forEach((module) => {
             const course = courseById.get(module.course_id);
             if (!course) return;
 
             const sortedTopics = (module.topics || [])
-                .slice()
-                .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+                .toSorted((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
             const perTopicMinutes = Math.max(
                 10,
                 Math.round((module.estimated_time || sortedTopics.length * 20) / Math.max(1, sortedTopics.length))
@@ -178,6 +179,7 @@ export async function fetchDashboardData(mode: StudyPlanMode = "default") {
                 if (isCompleted) return;
                 incompleteTopicItems.push({
                     courseId: course.id,
+                    topicId: topic.id,
                     courseName: course.course_name,
                     moduleTitle: module.title,
                     topicTitle: topic.title,
@@ -280,10 +282,13 @@ export async function fetchDashboardData(mode: StudyPlanMode = "default") {
     };
 }
 
-export async function deleteCourse(formData: FormData): Promise<void> {
-    const courseId = formData.get("courseId");
-    if (typeof courseId !== "string" || !courseId.trim()) {
-        return;
+export type DeleteCourseResult =
+    | { success: true }
+    | { success: false; error: string };
+
+export async function deleteCourse(courseId: string): Promise<DeleteCourseResult> {
+    if (typeof courseId !== "string" || !isValidUuid(courseId)) {
+        return { success: false, error: "Invalid course identifier." };
     }
 
     const supabase = await createClient();
@@ -291,7 +296,7 @@ export async function deleteCourse(formData: FormData): Promise<void> {
     const user = userData?.user;
 
     if (!user) {
-        return;
+        return { success: false, error: "Please sign in to delete a course." };
     }
 
     const { error } = await supabase
@@ -302,8 +307,10 @@ export async function deleteCourse(formData: FormData): Promise<void> {
 
     if (error) {
         console.error("Failed to delete course:", error.message);
-        return;
+        return { success: false, error: "Could not delete this course right now. Please try again." };
     }
 
     revalidatePath("/dashboard");
+    revalidatePath("/profile");
+    return { success: true };
 }
